@@ -1,15 +1,17 @@
 #!/bin/sh
-# Boot the HelioQNX image under QEMU. No QNX host and no target hardware needed.
+# Boot the HelioQNX QEMU image. No QNX host and no target hardware needed.
 #
-#   ./scripts/run-qemu.sh [path/to/helio-x86_64.ifs]
+#   ./scripts/run-qemu.sh [path/to/disk-qemu]
 #
-# Ctrl-A X quits QEMU. Ctrl-C stops the dashboard inside the image.
+# Build the disk image first with ./qemu-image/mkimage.sh.
+# QNX 8.0 x86_64 needs -cpu max: with QEMU's default CPU the guest hangs in the
+# boot loader. Ctrl-A X quits QEMU.
 set -e
 
-IMAGE=${1:-build/helio-x86_64.ifs}
+IMAGE=${1:-$(cd "$(dirname "$0")/.." && pwd)/qemu-image/work/output/disk-qemu}
 
 if [ ! -f "$IMAGE" ]; then
-    echo "run-qemu: $IMAGE not found. Run scripts/build.sh first." >&2
+    echo "run-qemu: $IMAGE not found. Run ./qemu-image/mkimage.sh first." >&2
     exit 1
 fi
 
@@ -19,9 +21,11 @@ if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
 fi
 
 exec qemu-system-x86_64 \
-    -kernel "$IMAGE" \
-    -m 512M \
+    -accel tcg \
+    -cpu max \
+    -m 1024 \
     -smp 2 \
+    -drive "file=$IMAGE,format=raw,if=ide" \
     -nographic \
-    -serial mon:stdio \
-    -no-reboot
+    -no-reboot \
+    -nic none

@@ -35,7 +35,7 @@ and the latency of both is measured and printed rather than assumed.
   counters. Clients read it with `read()` (JSON), drive it with `devctl()`,
   or register their channel with `DCMD_HELIO_SUBSCRIBE` and block in
   `MsgReceivePulse()`, so an alert reaches them the moment it fires.
-* **helio_dash** is a text dashboard: it reads a snapshot five times a second
+* **helio_dash** is a text dashboard: it reads a snapshot twice a second
   and sleeps in `MsgReceivePulse()` in between, so it costs nothing when
   nothing happens.
 * **helio_bench** measures message round-trip latency and timer jitter on the
@@ -69,12 +69,16 @@ src/helio_core.c       the resource manager
 src/helio_acq.c        acquisition process
 src/helio_dash.c       dashboard client
 src/helio_bench.c      latency measurement
+src/helio_probe.c      one-shot client: devctl() + read() smoke test
 src/helio_sim.c        deterministic array model
-images/*.build         mkifs build files (boot image description)
-scripts/build.sh       build everything + the image
-scripts/run-qemu.sh    boot the image under QEMU
+images/*.build         mkifs build file (boot filesystem for a real target)
+qemu-image/mkimage.sh  build a bootable QEMU disk image with mkqnximage
+scripts/build.sh       build the binaries with qcc
+scripts/run-qemu.sh    boot the QEMU disk image
+scripts/console_video/ record the QNX console and turn it into the demo video
 docs/ARCHITECTURE.md   design and timing budget
 docs/SUBMISSION.md     the hackathon write-up
+docs/VIDEO.md          the demo video, what it shows, how it was recorded
 ```
 
 ## Build
@@ -91,10 +95,22 @@ Requirements:
 Then:
 
 ```sh
-source ~/qnx800/qnxsdp-env.sh     # sets QNX_TARGET and the qcc toolchain
-./scripts/build.sh                # qcc builds four binaries, mkifs builds the image
-./scripts/run-qemu.sh             # boots build/helio-x86_64.ifs
+source ~/qnx800/qnxsdp-env.sh     # sets QNX_TARGET, QNX_HOST and the qcc toolchain
+./scripts/build.sh                # qcc builds the binaries into build/
+./qemu-image/mkimage.sh           # mkqnximage builds a bootable QEMU disk image
+./scripts/run-qemu.sh             # boots it, and the programs start on their own
 ```
+
+QEMU cannot boot the 64-bit IFS directly: its `-kernel` multiboot loader only
+loads 32-bit kernels, and the guest hangs in the boot loader with QEMU's
+default CPU model. `qemu-image/mkimage.sh` therefore uses QNX's own QEMU target
+(`mkqnximage --type=qemu`) to assemble a complete disk image - startup, procnto,
+drivers, shell - with the HelioQNX binaries in the boot filesystem and a
+`post_start` snippet that starts them in dependency order. `run-qemu.sh` boots
+that disk with `-cpu max`, which is what QNX 8.0 x86_64 needs under QEMU.
+
+`images/helio-x86_64.build` is the `mkifs` description for booting the same
+binaries on real hardware through a QNX boot loader.
 
 Toolchain: `qcc -V gcc_ntox86_64` (QNX SDP 8.0, GCC 12.2, target `x86_64`).
 
@@ -103,11 +119,12 @@ build file; the source has no x86-specific code.
 
 ## What you should see
 
-The dashboard refreshes five times a second:
+The dashboard refreshes twice a second:
 
 ```
-HelioQNX  |  QNX 8.0  |  uptime 42s  |  sample #841
-irradiance  812 W/m2   ambient 31.4 C   bus 38.9 V   alerts 0
+HelioQNX  |  QNX 8.0  |  uptime 39s  |  sample #782
+ array nominal - all strings tracking baseline
+irradiance  839 W/m2   ambient 33.3 C   bus 37.6 V   alerts 1
 
   S0  ████████████████████████████   396.7 W  base  393.2 W  drop   0.0%  ok
   ...
