@@ -1,0 +1,179 @@
+/*
+ * helio_dash.c - text dashboard for HelioQNX
+ *
+ * A pure client: it opens /dev/helio/stats, reads snapshots with devctl(),
+ * and blocks in MsgReceivePulse() for alert pulses it subscribed to with
+ * ionotify(). Nothing here polls the core for alert state, and nothing here
+ * needs to run with any privilege beyond opening the device.
+ *
+ * Copyright (c) 2026 Amin Sayed. MIT licensed, see LICENSE.
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <sys/neutrino.h>
+
+#include "helio.h"
+
+#define HELIO_DASH_REFRESH_MS 250
+#define HELIO_BAR_WIDTH 28
+
+static volatile sig_atomic_t g_stop;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
+
+static void draw_bar(char *out, size_t len, float fraction)
+{
+    int filled, i;
+    const char *full = "\xe2\x96\x88";   /* U+2588 full block */
+    const char *light = "\xe2\x96\x91";  /* U+2591 light shade */
+
+    if (fraction < 0.0f)
+        fraction = 0.0f;
+    if (fraction > 1.0f)
+        fraction = 1.0f;
+    filled = (int)(fraction * HELIO_BAR_WIDTH + 0.5f);
+
+    out[0] = '\0';
+    for (i = 0; i < HELIO_BAR_WIDTH && strlen(out) + 4 < len; i++)
+        strcat(out, i < filled ? full : light);
+}
+
+static void render(const helio_snapshot_t *snap)
+{
+    char bar[HELIO_BAR_WIDTH * 4 + 8];
+    int i;
+    float peak = 1.0f;
+
+    for (i = 0; i < HELIO_NSTRINGS; i++) {
+        if (snap->strings[i].baseline_w > peak)
+            peak = snap->strings[i].baseline_w;
+    }
+
+    printf("\x1b[H\x1b[2J");
+    printf("HelioQNX  |  QNX 8.0  |  uptime %us  |  sample #%u\n",
+           snap->uptime_s, snap->seq);
+    printf("irradiance %4.0f W/m2   ambient %4.1f C   bus %5.1f V   alerts %u\n\n",
+           (double)snap->irradiance_wm2, (double)snap->ambient_c,
+           (double)snap->bus_voltage_v, snap->active_alerts);
+
+    for (i = 0; i < HELIO_NSTRINGS; i++) {
+        const helio_string_state_t *st = &snap->strings[i];
+
+        draw_bar(bar, sizeof(bar), st->power_w / (peak * 1.1f));
+        printf("  S%d  %s %6.1f W  base %6.1f W  drop %5.1f%%  %s\n",
+               i, bar, (double)st->power_w, (double)st->baseline_w,
+               (double)st->drop_pct,
+               st->alert ? "\x1b[31mALERT\x1b[0m" : "ok");
+    }
+
+    printf("\n  array %6.1f W   baseline %6.1f W\n",
+           (double)snap->total_power_w, (double)snap->baseline_total_w);
+    printf("\n  waiting for alert pulses (ionotify)  |  Ctrl-C to quit\n");
+    fflush(stdout);
+}
+
+int main(int argc, char *argv[])
+{
+    helio_snapshot_t snap;
+    helio_info_t info;
+    struct sigevent event;
+    struct sigaction sa;
+    struct timespec timeout;
+    int fd, chid, coid;
+    int i;
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0) {
+            printf("usage: helio_dash\n");
+            return 0;
+        }
+    }
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_signal;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    fd = open(HELIO_DEV_PATH, O_RDONLY);
+    if (fd == -1) {
+        fprintf(stderr, "helio_dash: cannot open %s: %s\n",
+                HELIO_DEV_PATH, strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    memset(&info, 0, sizeof(info));
+    if (devctl(fd, DCMD_HELIO_GET_INFO, &info, sizeof(info), NULL) != EOK) {
+        perror("helio_dash: DCMD_HELIO_GET_INFO");
+        return EXIT_FAILURE;
+    }
+
+    chid = ChannelCreate(0);
+    if (chid == -1) {
+        perror("helio_dash: ChannelCreate");
+        return EXIT_FAILURE;
+    }
+    coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
+    if (coid == -1) {
+        perror("helio_dash: ConnectAttach");
+        return EXIT_FAILURE;
+    }
+
+    SIGEV_PULSE_INIT(&event, coid, SIGEV_PULSE_PRIO_INHERIT, HELIO_PULSE_ALERT, 0);
+
+    printf("helio_dash: core %s build %s, %u strings, alert at %u%% over %u samples\n",
+           info.version, info.build, info.strings,
+           info.drop_threshold_pct, info.drop_samples);
+
+    if (ionotify(fd, _NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND, &event) != EOK) {
+        fprintf(stderr, "helio_dash: ionotify not supported: %s\n", strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    while (!g_stop) {
+        struct _pulse pulse;
+        int rc;
+
+        memset(&snap, 0, sizeof(snap));
+        if (devctl(fd, DCMD_HELIO_GET_SNAPSHOT, &snap, sizeof(snap), NULL) != EOK) {
+            perror("helio_dash: DCMD_HELIO_GET_SNAPSHOT");
+            break;
+        }
+        render(&snap);
+
+        timeout.tv_sec = 0;
+        timeout.tv_nsec = HELIO_DASH_REFRESH_MS * 1000000L;
+        rc = MsgReceivePulse(chid, &pulse, sizeof(pulse), &timeout);
+
+        if (rc == 0 && pulse.code == HELIO_PULSE_ALERT) {
+            printf("\x1b[31m*** ALERT: a string fell below threshold ***\x1b[0m\n");
+            fflush(stdout);
+            /* The pulse consumed the subscription: arm it again. */
+            if (ionotify(fd, _NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND, &event) != EOK) {
+                fprintf(stderr, "helio_dash: re-arm failed: %s\n", strerror(errno));
+                break;
+            }
+        } else if (rc == -1 && errno != ETIMEDOUT && errno != EINTR) {
+            perror("helio_dash: MsgReceivePulse");
+            break;
+        }
+    }
+
+    ionotify(fd, _NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND, NULL);
+    ConnectDetach(coid);
+    ChannelDestroy(chid);
+    close(fd);
+    printf("\nhelio_dash: detached\n");
+    return EXIT_SUCCESS;
+}
