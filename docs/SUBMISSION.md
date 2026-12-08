@@ -22,6 +22,33 @@ reliability is critical. A string monitor on an inverter is exactly that: the
 failure that matters is not a crash, it is a monitor that quietly stops
 sampling on time.
 
+The five categories in the official rules are:
+
+1. Robotics & Medical: real-time applications where timing, safety, or
+   reliability is critical.
+2. Automotive & Mobility: software-defined vehicle and other mobility
+   applications.
+3. Low-level Software: board support components or device drivers built with the
+   QNX Driver Development Kit.
+4. Developer Tooling & Host Tools: tools that make building for QNX easier, on
+   the host or on the target.
+5. Open-Source Contribution & Ports: porting an existing open-source project to
+   QNX, or contributing upstream to the QNX open-source ecosystem.
+
+HelioQNX fits category 1 by its written definition: the category is defined by
+the property the software must have - hard real-time behaviour, predictable
+timing, reliability without an operator - not by the industry it serves. It is
+not a robot and not a medical device, and the text says so in one line:
+
+> **Category note:** HelioQNX is entered in Robotics & Medical because that
+> category covers real-time applications where timing, safety and reliability
+> are critical. The project is an embedded real-time monitoring application: a
+> QNX resource manager that samples an eight-string PV array at 20 Hz without
+> drift and raises an alert within half a second, and it has to keep doing that
+> unattended for years. It is not a robot and not a medical device, and it is
+> not a driver or BSP (category 3 requires the QNX Driver Development Kit), so
+> the real-time application category is the accurate one.
+
 ## Links
 
 * Code repository: https://github.com/tahmaamin333-crypto/helioqnx (MIT)
