@@ -32,7 +32,7 @@
 
 /* delay() comes from QNX's <unistd.h>; declared here so the file also
  * parses against a host libc during development. */
-extern int delay(unsigned msecs);
+/* delay() comes from <unistd.h> on QNX: unsigned delay(unsigned int) */
 
 #define HELIO_ACQ_PRIORITY 21
 #define HELIO_ACQ_DEFAULT_HZ 20

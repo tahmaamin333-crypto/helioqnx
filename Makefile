@@ -15,7 +15,7 @@ endif
 CPU     ?= gcc_ntox86_64
 CC       = qcc -V$(CPU)
 CFLAGS   = -O2 -g -Wall -Wextra -Wno-unused-parameter -Iinclude
-LDLIBS   = -lm
+LDLIBS   = -lslog2 -lm
 
 BINARIES = build/helio_core build/helio_acq build/helio_dash build/helio_bench
 
@@ -25,16 +25,16 @@ build:
 	@mkdir -p build
 
 build/helio_core: src/helio_core.c include/helio.h | build
-	$(CC) $(CFLAGS) -o $@ src/helio_core.c
+	$(CC) $(CFLAGS) -o $@ src/helio_core.c $(LDLIBS)
 
 build/helio_acq: src/helio_acq.c src/helio_sim.c include/helio.h include/helio_sim.h | build
 	$(CC) $(CFLAGS) -o $@ src/helio_acq.c src/helio_sim.c $(LDLIBS)
 
 build/helio_dash: src/helio_dash.c include/helio.h | build
-	$(CC) $(CFLAGS) -o $@ src/helio_dash.c
+	$(CC) $(CFLAGS) -o $@ src/helio_dash.c $(LDLIBS)
 
 build/helio_bench: src/helio_bench.c include/helio.h | build
-	$(CC) $(CFLAGS) -o $@ src/helio_bench.c
+	$(CC) $(CFLAGS) -o $@ src/helio_bench.c $(LDLIBS)
 
 # Bootable image for QEMU (x86_64) or a Raspberry Pi 5 (aarch64).
 image: all

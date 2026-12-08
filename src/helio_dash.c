@@ -23,6 +23,7 @@
 #include "helio.h"
 
 #define HELIO_DASH_REFRESH_MS 250
+#define HELIO_PULSE_REFRESH  (_PULSE_CODE_MINAVAIL + 1)
 #define HELIO_BAR_WIDTH 28
 
 static volatile sig_atomic_t g_stop;
@@ -90,7 +91,9 @@ int main(int argc, char *argv[])
     helio_info_t info;
     struct sigevent event;
     struct sigaction sa;
-    struct timespec timeout;
+    timer_t refresh_timer;
+    struct sigevent refresh_event;
+    struct itimerspec refresh_interval;
     int fd, chid, coid;
     int i;
 
@@ -136,8 +139,26 @@ int main(int argc, char *argv[])
            info.version, info.build, info.strings,
            info.drop_threshold_pct, info.drop_samples);
 
-    if (ionotify(fd, _NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND, &event) != EOK) {
+    if (ionotify(fd, _NOTIFY_ACTION_CONDARM, _NOTIFY_COND_OBAND, &event) != EOK) {
         fprintf(stderr, "helio_dash: ionotify not supported: %s\n", strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    /*
+     * A periodic local timer pulses the same channel, so the dashboard
+     * redraws every HELIO_DASH_REFRESH_MS whether or not an alert fires.
+     */
+    SIGEV_PULSE_INIT(&refresh_event, coid, SIGEV_PULSE_PRIO_INHERIT,
+                     HELIO_PULSE_REFRESH, 0);
+    if (timer_create(CLOCK_MONOTONIC, &refresh_event, &refresh_timer) == -1) {
+        perror("helio_dash: timer_create");
+        return EXIT_FAILURE;
+    }
+    refresh_interval.it_value.tv_sec = 0;
+    refresh_interval.it_value.tv_nsec = HELIO_DASH_REFRESH_MS * 1000000L;
+    refresh_interval.it_interval = refresh_interval.it_value;
+    if (timer_settime(refresh_timer, 0, &refresh_interval, NULL) == -1) {
+        perror("helio_dash: timer_settime");
         return EXIT_FAILURE;
     }
 
@@ -152,15 +173,13 @@ int main(int argc, char *argv[])
         }
         render(&snap);
 
-        timeout.tv_sec = 0;
-        timeout.tv_nsec = HELIO_DASH_REFRESH_MS * 1000000L;
-        rc = MsgReceivePulse(chid, &pulse, sizeof(pulse), &timeout);
+        rc = MsgReceivePulse(chid, &pulse, sizeof(pulse), NULL);
 
         if (rc == 0 && pulse.code == HELIO_PULSE_ALERT) {
             printf("\x1b[31m*** ALERT: a string fell below threshold ***\x1b[0m\n");
             fflush(stdout);
             /* The pulse consumed the subscription: arm it again. */
-            if (ionotify(fd, _NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND, &event) != EOK) {
+            if (ionotify(fd, _NOTIFY_ACTION_CONDARM, _NOTIFY_COND_OBAND, &event) != EOK) {
                 fprintf(stderr, "helio_dash: re-arm failed: %s\n", strerror(errno));
                 break;
             }
@@ -170,7 +189,8 @@ int main(int argc, char *argv[])
         }
     }
 
-    ionotify(fd, _NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND, NULL);
+    timer_delete(refresh_timer);
+    ionotify(fd, _NOTIFY_ACTION_CONDARM, _NOTIFY_COND_OBAND, NULL);
     ConnectDetach(coid);
     ChannelDestroy(chid);
     close(fd);

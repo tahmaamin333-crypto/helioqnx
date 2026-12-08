@@ -346,14 +346,20 @@ static int io_notify(resmgr_context_t *ctp, io_notify_t *msg, RESMGR_OCB_T *ocb)
 {
     (void)ocb;
 
-    if (msg->i.action == 0) { /* the client is cancelling its notification */
+    /*
+     * A poll, or an eventless notify, disarms: the client is done waiting.
+     * Anything armed with a pulse sigevent is kept, and the pulse is delivered
+     * when the next alert fires.
+     */
+    if (msg->i.action == _NOTIFY_ACTION_POLL ||
+        SIGEV_GET_TYPE(&msg->i.event) == SIGEV_NONE) {
         pthread_mutex_lock(&g_state.lock);
         g_state.notify_armed = 0;
         pthread_mutex_unlock(&g_state.lock);
         return EOK;
     }
 
-    if (msg->i.action != _NOTIFY_ACTION_PULSE)
+    if (SIGEV_GET_TYPE(&msg->i.event) != SIGEV_PULSE)
         return ENOTSUP;
 
     /*
@@ -375,7 +381,7 @@ static int io_notify(resmgr_context_t *ctp, io_notify_t *msg, RESMGR_OCB_T *ocb)
 
 static int tick_handler(message_context_t *ctp, int code, unsigned flags, void *handle)
 {
-    struct _pulse *pulse = (struct _pulse *)ctp->message;
+    struct _pulse *pulse = (struct _pulse *)ctp->msg;
     uint64_t t, jitter;
     uint64_t period = (uint64_t)HELIO_TICK_MS * 1000000ULL;
 

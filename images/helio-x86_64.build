@@ -6,19 +6,21 @@
 # The image is a multiboot kernel: QEMU loads it with -kernel, startup-x86_64
 # takes control, then procnto runs the startup script below.
 
-[search=${QNX_TARGET}/${CPU}/bin]
-[search=${QNX_TARGET}/${CPU}/usr/bin]
-[search=${QNX_TARGET}/${CPU}/sbin]
-[search=${QNX_TARGET}/${CPU}/usr/sbin]
-[search=${QNX_TARGET}/${CPU}/lib]
-[search=${QNX_TARGET}/${CPU}/lib/dll]
-[search=${QNX_TARGET}/${CPU}/usr/lib]
-[search=${HELIO_BUILD}]
-
-[virtual=x86_64,multiboot] boot = {
-    startup-x86_64 -D 8250.115200
+[virtual="x86_64,multiboot"] boot = {
+    startup-apic -D 8250.115200
     procnto-smp-instr
 }
+
+[search=${QNX_TARGET}/x86_64/boot/sys]
+[search=${QNX_TARGET}/x86_64/bin]
+[search=${QNX_TARGET}/x86_64/usr/bin]
+[search=${QNX_TARGET}/x86_64/sbin]
+[search=${QNX_TARGET}/x86_64/usr/sbin]
+[search=${QNX_TARGET}/x86_64/lib]
+[search=${QNX_TARGET}/x86_64/lib/dll]
+[search=${QNX_TARGET}/x86_64/usr/lib]
+[search=${HELIO_BUILD}]
+
 
 [+script] startup-script = {
     # COM1 at 115200 on /dev/ser1, which is what QEMU's -serial stdio is wired to.
@@ -39,8 +41,8 @@
     [pri=15o] helio_dash
 }
 
-[data=copy]
-/proc/boot/helio_core
-/proc/boot/helio_acq
-/proc/boot/helio_dash
-/proc/boot/helio_bench
+# The four binaries live in /proc/boot inside the image.
+helio_core
+helio_acq
+helio_dash
+helio_bench

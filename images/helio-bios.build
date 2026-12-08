@@ -1,0 +1,49 @@
+# HelioQNX boot image for QEMU x86_64 (QNX SDP 8.0)
+#
+# Build with:
+#   CPU=x86_64 mkifs -v images/helio-x86_64.build build/helio-x86_64.ifs
+#
+# The image is a multiboot kernel: QEMU loads it with -kernel, startup-x86_64
+# takes control, then procnto runs the startup script below.
+
+# bootfile: BIOS/disk variant for QEMU -drive
+[virtual=x86_64,bios] boot = {
+    startup-apic -D 8250.115200
+    procnto-smp-instr
+}
+
+[search=${QNX_TARGET}/x86_64/boot/sys]
+[search=${QNX_TARGET}/x86_64/bin]
+[search=${QNX_TARGET}/x86_64/usr/bin]
+[search=${QNX_TARGET}/x86_64/sbin]
+[search=${QNX_TARGET}/x86_64/usr/sbin]
+[search=${QNX_TARGET}/x86_64/lib]
+[search=${QNX_TARGET}/x86_64/lib/dll]
+[search=${QNX_TARGET}/x86_64/usr/lib]
+[search=${HELIO_BUILD}]
+
+
+[+script] startup-script = {
+    # COM1 at 115200 on /dev/ser1, which is what QEMU's -serial stdio is wired to.
+    devc-ser8250 -e -b115200 &
+    waitfor /dev/ser1 5
+    reopen /dev/ser1
+
+    slogger2 &
+
+    # The core must own /dev/helio/stats before the acquisition process starts.
+    [pri=18o] helio_core -t 15 -n 10 &
+    waitfor /dev/helio/stats 10
+
+    # Acquisition runs above the core: a late sample is worse than a late reply.
+    [pri=21o] helio_acq -r 20 &
+
+    # The dashboard is a plain client and runs at ordinary priority.
+    [pri=15o] helio_dash
+}
+
+# The four binaries live in /proc/boot inside the image.
+helio_core
+helio_acq
+helio_dash
+helio_bench
