@@ -57,10 +57,10 @@ typedef struct {
     uint64_t start_ns;
     uint64_t last_tick_ns;
 
-    /* ionotify() subscriber: the pulse to deliver when an alert fires. */
-    int notify_rcvid;
-    struct sigevent notify_event;
-    int notify_armed;
+    /* Alert subscriber: the client channel that gets a pulse on an alert. */
+    int sub_coid;
+    int sub_priority;
+    int sub_valid;
 
     slog2_buffer_t logbuf;
 } helio_state_t;
@@ -95,17 +95,18 @@ static void log_open(void)
 /* state updates                                                       */
 /* ------------------------------------------------------------------ */
 
-static void deliver_alert_locked(void)
+static void deliver_alert_locked(uint32_t alerts)
 {
-    if (!g_state.notify_armed)
+    if (!g_state.sub_valid)
         return;
 
-    if (MsgDeliverEvent(g_state.notify_rcvid, &g_state.notify_event) == -1) {
+    if (MsgSendPulse(g_state.sub_coid, g_state.sub_priority,
+                     HELIO_PULSE_ALERT, (int)alerts) == -1) {
         if (g_state.logbuf)
             slog2f(g_state.logbuf, HELIO_SLOG_CODE, SLOG2_WARNING,
-                   "MsgDeliverEvent failed: %s", strerror(errno));
+                   "MsgSendPulse failed: %s", strerror(errno));
+        g_state.sub_valid = 0;
     }
-    g_state.notify_armed = 0;
 }
 
 static void apply_sample(helio_sample_t *sample)
@@ -167,7 +168,7 @@ static void apply_sample(helio_sample_t *sample)
     }
 
     if (alerts > 0)
-        deliver_alert_locked();
+        deliver_alert_locked(alerts);
 
     pthread_mutex_unlock(&g_state.lock);
 }
@@ -207,17 +208,28 @@ static void fill_snapshot(helio_snapshot_t *snap)
 static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 {
     int status;
-    void *data = _DEVCTL_DATA(msg->i);
+    int dcmd;
+    size_t req;
+    void *data;
     size_t nbytes = 0;
 
     if ((status = iofunc_devctl_default(ctp, msg, (iofunc_ocb_t *)ocb)) != (int)_RESMGR_DEFAULT)
         return status;
 
+    /*
+     * Read the request fields first. io_devctl_t is a union, so msg->i and
+     * msg->o share storage: clearing the reply header before reading them
+     * would wipe the dcmd and the client's buffer size.
+     */
+    dcmd = msg->i.dcmd;
+    req = (size_t)msg->i.nbytes;
     memset(&msg->o, 0, sizeof(msg->o));
+    /* The reply data lives in the output header's data area, not the input's. */
+    data = _DEVCTL_DATA(msg->o);
 
-    switch (msg->i.dcmd) {
+    switch (dcmd) {
     case DCMD_HELIO_GET_SNAPSHOT:
-        if ((size_t)msg->i.nbytes < sizeof(helio_snapshot_t))
+        if (req < sizeof(helio_snapshot_t))
             return EINVAL;
         fill_snapshot((helio_snapshot_t *)data);
         nbytes = sizeof(helio_snapshot_t);
@@ -226,7 +238,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     case DCMD_HELIO_GET_INFO: {
         helio_info_t *info = (helio_info_t *)data;
 
-        if ((size_t)msg->i.nbytes < sizeof(*info))
+        if (req < sizeof(*info))
             return EINVAL;
         memset(info, 0, sizeof(*info));
         snprintf(info->version, sizeof(info->version), "%s", HELIO_VERSION_STRING);
@@ -245,7 +257,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     case DCMD_HELIO_SET_THRESHOLD: {
         helio_threshold_t *th = (helio_threshold_t *)data;
 
-        if ((size_t)msg->i.nbytes < sizeof(*th))
+        if (req < sizeof(*th))
             return EINVAL;
         if (th->drop_threshold_pct < 1 || th->drop_threshold_pct > 90)
             return EINVAL;
@@ -276,13 +288,33 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     }
 
     case DCMD_HELIO_GET_COUNTERS:
-        if ((size_t)msg->i.nbytes < sizeof(helio_counters_t))
+        if (req < sizeof(helio_counters_t))
             return EINVAL;
         pthread_mutex_lock(&g_state.lock);
         *(helio_counters_t *)data = g_state.counters;
         pthread_mutex_unlock(&g_state.lock);
         nbytes = sizeof(helio_counters_t);
         break;
+
+    case DCMD_HELIO_SUBSCRIBE: {
+        helio_subscribe_t *sub = (helio_subscribe_t *)data;
+        uint32_t active = 0;
+        int i;
+
+        if (req < sizeof(*sub))
+            return EINVAL;
+
+        pthread_mutex_lock(&g_state.lock);
+        g_state.sub_coid = sub->coid;
+        g_state.sub_priority = sub->priority;
+        g_state.sub_valid = 1;
+        for (i = 0; i < HELIO_NSTRINGS; i++)
+            active += g_state.strings[i].alert;
+        if (active > 0)
+            deliver_alert_locked(active);
+        pthread_mutex_unlock(&g_state.lock);
+        break;
+    }
 
     default:
         return ENOTSUP;
@@ -337,47 +369,40 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
     return _RESMGR_NPARTS(1);
 }
 
-/*
- * ionotify(): the dashboard asks to be pulsed when an alert fires. The
- * client's rcvid and sigevent are kept; the reply is deliberately withheld
- * (_RESMGR_NOREPLY) until the event is delivered or the client cancels.
- */
-static int io_notify(resmgr_context_t *ctp, io_notify_t *msg, RESMGR_OCB_T *ocb)
-{
-    (void)ocb;
-
-    /*
-     * A poll, or an eventless notify, disarms: the client is done waiting.
-     * Anything armed with a pulse sigevent is kept, and the pulse is delivered
-     * when the next alert fires.
-     */
-    if (msg->i.action == _NOTIFY_ACTION_POLL ||
-        SIGEV_GET_TYPE(&msg->i.event) == SIGEV_NONE) {
-        pthread_mutex_lock(&g_state.lock);
-        g_state.notify_armed = 0;
-        pthread_mutex_unlock(&g_state.lock);
-        return EOK;
-    }
-
-    if (SIGEV_GET_TYPE(&msg->i.event) != SIGEV_PULSE)
-        return ENOTSUP;
-
-    /*
-     * Keep the client's rcvid and sigevent and withhold the reply: the client
-     * stays blocked until the microkernel delivers the pulse.
-     */
-    pthread_mutex_lock(&g_state.lock);
-    g_state.notify_rcvid = ctp->rcvid;
-    g_state.notify_event = msg->i.event;
-    g_state.notify_armed = 1;
-    pthread_mutex_unlock(&g_state.lock);
-
-    return _RESMGR_NOREPLY;
-}
-
 /* ------------------------------------------------------------------ */
 /* threads                                                             */
 /* ------------------------------------------------------------------ */
+
+/*
+ * Custom messages (sample pushes from helio_acq) can arrive on the dispatch
+ * channel, not only on the named channel that sample_thread serves. Handling
+ * them here as well means a client reaches the core either way; without this
+ * the resource manager answers ENOSYS to the custom type.
+ */
+static int sample_msg_handler(message_context_t *ctp, int type, unsigned flags, void *handle)
+{
+    helio_sample_t *sample = (helio_sample_t *)ctp->msg;
+    helio_ack_t ack;
+    uint32_t alerts = 0;
+    int i;
+
+    (void)type;
+    (void)flags;
+    (void)handle;
+
+    apply_sample(sample);
+
+    pthread_mutex_lock(&g_state.lock);
+    g_state.counters.msg_rx_count++;
+    for (i = 0; i < HELIO_NSTRINGS; i++)
+        alerts += g_state.strings[i].alert;
+    pthread_mutex_unlock(&g_state.lock);
+
+    ack.accepted = 1;
+    ack.active_alerts = alerts;
+    MsgReply(ctp->rcvid, EOK, &ack, sizeof(ack));
+    return 0;
+}
 
 static int tick_handler(message_context_t *ctp, int code, unsigned flags, void *handle)
 {
@@ -431,10 +456,7 @@ static void *sample_thread(void *arg)
     }
 
     for (;;) {
-        union {
-            uint16_t type;
-            helio_sample_t sample;
-        } msg;
+        helio_sample_msg_t msg;
         helio_ack_t ack;
         int rcvid;
 
@@ -562,7 +584,6 @@ int main(int argc, char *argv[])
 
     io_funcs.devctl = io_devctl;
     io_funcs.read = io_read;
-    io_funcs.notify = io_notify;
 
     if (resmgr_attach(dpp, &resmgr_attr, HELIO_DEV_PATH, 0 /* flags */,
                       _FTYPE_ANY, &connect_funcs, &io_funcs, &attr) == -1) {
@@ -574,6 +595,11 @@ int main(int argc, char *argv[])
     if (message_attach(dpp, NULL, HELIO_PULSE_TICK, HELIO_PULSE_TICK,
                        tick_handler, NULL) == -1) {
         perror("helio_core: message_attach");
+        return EXIT_FAILURE;
+    }
+    if (message_attach(dpp, NULL, HELIO_MSG_SAMPLE, HELIO_MSG_SUBSCRIBE,
+                       sample_msg_handler, NULL) == -1) {
+        perror("helio_core: message_attach (sample)");
         return EXIT_FAILURE;
     }
 
@@ -588,8 +614,9 @@ int main(int argc, char *argv[])
         perror("helio_core: timer_create");
         return EXIT_FAILURE;
     }
-    itime.it_value.tv_sec = 0;
-    itime.it_value.tv_nsec = HELIO_TICK_MS * 1000000L;
+    /* tv_nsec must stay below one second, so a 1 Hz tick needs tv_sec = 1. */
+    itime.it_value.tv_sec = HELIO_TICK_MS / 1000;
+    itime.it_value.tv_nsec = (long)(HELIO_TICK_MS % 1000) * 1000000L;
     itime.it_interval = itime.it_value;
     if (timer_settime(timer, 0, &itime, NULL) == -1) {
         perror("helio_core: timer_settime");

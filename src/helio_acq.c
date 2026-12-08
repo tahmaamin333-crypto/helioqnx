@@ -91,6 +91,7 @@ int main(int argc, char *argv[])
 {
     helio_sim_t sim;
     helio_sample_t sample;
+    helio_sample_msg_t out;
     helio_ack_t ack;
     struct sigevent event;
     struct itimerspec itime;
@@ -157,8 +158,9 @@ int main(int argc, char *argv[])
         perror("helio_acq: timer_create");
         return EXIT_FAILURE;
     }
-    itime.it_value.tv_sec = 0;
-    itime.it_value.tv_nsec = (long)period_ns;
+    /* tv_nsec must stay below one second, so split slow rates into seconds. */
+    itime.it_value.tv_sec = (time_t)(period_ns / 1000000000ULL);
+    itime.it_value.tv_nsec = (long)(period_ns % 1000000000ULL);
     itime.it_interval = itime.it_value;
     if (timer_settime(timer, 0, &itime, NULL) == -1) {
         perror("helio_acq: timer_settime");
@@ -208,7 +210,9 @@ int main(int argc, char *argv[])
          * is the behaviour we want: no queue growth, no lost samples, and the
          * back-pressure is visible in the jitter numbers above.
          */
-        if (MsgSend(coid_core, &sample, sizeof(sample), &ack, sizeof(ack)) == -1) {
+        out.type = HELIO_MSG_SAMPLE;
+        out.sample = sample;
+        if (MsgSend(coid_core, &out, sizeof(out), &ack, sizeof(ack)) == -1) {
             if (errno == ESRCH) {
                 fprintf(stderr, "helio_acq: core went away, reconnecting\n");
                 ConnectDetach(coid_core);

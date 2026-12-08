@@ -61,7 +61,8 @@ thread.
 
 ### helio_dash
 
-Owns nothing. Opens the device, subscribes with `ionotify()`, then alternates
+Owns nothing. Opens the device, registers its channel with
+`DCMD_HELIO_SUBSCRIBE`, then alternates
 between `devctl(GET_SNAPSHOT)` and `MsgReceivePulse()` with a 250 ms timeout.
 If the core dies, `devctl` fails and the dashboard says so instead of
 displaying stale numbers forever.

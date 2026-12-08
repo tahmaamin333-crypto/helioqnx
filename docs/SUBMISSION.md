@@ -32,7 +32,7 @@ Three processes, three address spaces:
 * **helio_core** is a resource manager on `/dev/helio/stats`. It owns the
   state, the baseline and the alert logic, serves snapshots through `read()`
   (JSON) and `devctl()`, and delivers alerts to subscribers as pulses through
-  `ionotify()` + `MsgDeliverEvent()`.
+  `DCMD_HELIO_SUBSCRIBE` + `MsgSendPulse()`.
 * **helio_dash** is the dashboard: a plain client that reads a snapshot five
   times a second and otherwise sleeps in `MsgReceivePulse()`. It costs nothing
   between events and is woken by the kernel the moment a string drops.
@@ -55,7 +55,7 @@ wrapper:
   no shared memory, no queue, no lock between processes.
 * **Pulses and events**: timers use `SIGEV_PULSE_INIT()` and are received with
   `MsgReceivePulse()`; alerts are delivered with `MsgDeliverEvent()` to a
-  client blocked in `ionotify()`. The dashboard is event-driven, not polling.
+  client blocked in `MsgReceivePulse()`. The dashboard is event-driven, not polling.
 * **Dispatch**: the 1 Hz housekeeping tick is a pulse routed into the resource
   manager's dispatch loop with `message_attach()`, so the core needs no second
   thread for periodic work.

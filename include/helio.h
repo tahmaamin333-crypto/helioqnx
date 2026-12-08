@@ -49,6 +49,7 @@
 #define DCMD_HELIO_SET_THRESHOLD __DIOT(_DCMD_MISC, 3, helio_threshold_t)
 #define DCMD_HELIO_RESET_BASELINE __DIOT(_DCMD_MISC, 4, uint32_t)
 #define DCMD_HELIO_GET_COUNTERS __DIOTF(_DCMD_MISC, 5, helio_counters_t)
+#define DCMD_HELIO_SUBSCRIBE __DIOT(_DCMD_MISC, 6, helio_subscribe_t)
 
 /* One acquisition sample, as read from the inverter registers. */
 typedef struct {
@@ -61,6 +62,16 @@ typedef struct {
     float string_current_a[HELIO_NSTRINGS];
     float string_voltage_v[HELIO_NSTRINGS];
 } helio_sample_t;
+
+/*
+ * Wire format for a sample push: the message type first, then the sample.
+ * The receiver must not rely on a union here - the type and the sample would
+ * overlap and the type would read as the sample's first two bytes.
+ */
+typedef struct {
+    uint16_t       type;
+    helio_sample_t sample;
+} helio_sample_msg_t;
 
 /* Per-string state maintained by the core. */
 typedef struct {
@@ -113,6 +124,16 @@ typedef struct {
     uint64_t tick_jitter_max_ns;
     uint64_t msg_rx_count;
 } helio_counters_t;
+
+/*
+ * Alert subscription: a dashboard hands the core its own channel connection
+ * and gets a HELIO_PULSE_ALERT pulse the moment a string falls below
+ * threshold, so it never has to poll for alert state.
+ */
+typedef struct {
+    int32_t coid;      /* client's ConnectAttach() id for its own channel */
+    int32_t priority;  /* pulse priority, or SIGEV_PULSE_PRIO_INHERIT */
+} helio_subscribe_t;
 
 /* Reply the core sends back to the acquisition process. */
 typedef struct {

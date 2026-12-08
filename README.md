@@ -20,7 +20,7 @@ and the latency of both is measured and printed rather than assumed.
   (SCHED_FIFO 21)          (resource manager)              (plain client)
   ┌────────────┐   MsgSend  ┌──────────────────┐  devctl   ┌───────────┐
   │ timer pulse│───────────▶│ /dev/helio/stats │◀──────────│ snapshot  │
-  │ 20 Hz      │  sample    │ EWMA baseline    │  ionotify │ 5 Hz      │
+  │ 20 Hz      │  sample    │ EWMA baseline    │   pulse   │ 2 Hz      │
   │ PV model   │◀───────────│ alert state      │──pulse───▶│ alert line│
   └────────────┘   ack      └──────────────────┘           └───────────┘
 ```
@@ -33,7 +33,8 @@ and the latency of both is measured and printed rather than assumed.
 * **helio_core** is a resource manager on `/dev/helio/stats`. It keeps the
   latest sample, an EWMA baseline per string, the alert state and the
   counters. Clients read it with `read()` (JSON), drive it with `devctl()`,
-  or subscribe to alerts with `ionotify()` and block in `MsgReceivePulse()`.
+  or register their channel with `DCMD_HELIO_SUBSCRIBE` and block in
+  `MsgReceivePulse()`, so an alert reaches them the moment it fires.
 * **helio_dash** is a text dashboard: it reads a snapshot five times a second
   and sleeps in `MsgReceivePulse()` in between, so it costs nothing when
   nothing happens.
@@ -50,8 +51,8 @@ and the latency of both is measured and printed rather than assumed.
 | `src/helio_core.c` | device node | `resmgr_attach()`, `iofunc_func_init()`, custom `io_devctl`/`io_read`/`io_notify` |
 | `src/helio_core.c` | sample receive | `name_attach()` + `MsgReceive()`/`MsgReply()` |
 | `src/helio_core.c` | 1 Hz housekeeping | `message_attach()` routes the timer pulse into the dispatch loop |
-| `src/helio_core.c` | alert delivery | `MsgDeliverEvent()` to a client that called `ionotify()` |
-| `src/helio_dash.c` | subscription | `ionotify(_NOTIFY_ACTION_PULSE, _NOTIFY_COND_OBAND)` |
+| `src/helio_core.c` | alert delivery | `MsgSendPulse()` to the channel a client registered |
+| `src/helio_dash.c` | subscription | `devctl(DCMD_HELIO_SUBSCRIBE)` once, then `MsgReceivePulse()` |
 | `src/helio_bench.c` | latency | `ClockCycles`/`SYSPAGE_ENTRY(qtime)->cycles_per_sec`, `MsgSend` round trip |
 | `images/helio-x86_64.build` | boot image | `mkifs`, multiboot `startup-x86_64` + `procnto-smp-instr` |
 | all processes | logging | `slog2_register()` / `slog2f()` |

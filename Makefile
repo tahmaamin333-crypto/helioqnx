@@ -17,7 +17,7 @@ CC       = qcc -V$(CPU)
 CFLAGS   = -O2 -g -Wall -Wextra -Wno-unused-parameter -Iinclude
 LDLIBS   = -lslog2 -lm
 
-BINARIES = build/helio_core build/helio_acq build/helio_dash build/helio_bench
+BINARIES = build/helio_core build/helio_acq build/helio_dash build/helio_bench build/helio_probe
 
 all: $(BINARIES)
 
@@ -35,6 +35,9 @@ build/helio_dash: src/helio_dash.c include/helio.h | build
 
 build/helio_bench: src/helio_bench.c include/helio.h | build
 	$(CC) $(CFLAGS) -o $@ src/helio_bench.c $(LDLIBS)
+
+build/helio_probe: src/helio_probe.c include/helio.h | build
+	$(CC) $(CFLAGS) -o $@ src/helio_probe.c $(LDLIBS)
 
 # Bootable image for QEMU (x86_64) or a Raspberry Pi 5 (aarch64).
 image: all
