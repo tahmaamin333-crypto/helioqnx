@@ -35,11 +35,11 @@ static void on_signal(int sig)
     g_stop = 1;
 }
 
-static void draw_bar(char *out, size_t len, float fraction)
+/* Fills out[] with `filled` full blocks and returns the count. */
+static int draw_bar(char *out, size_t len, float fraction)
 {
     int filled, i;
     const char *full = "\xe2\x96\x88";   /* U+2588 full block */
-    const char *light = "\xe2\x96\x91";  /* U+2591 light shade */
 
     if (fraction < 0.0f)
         fraction = 0.0f;
@@ -48,14 +48,17 @@ static void draw_bar(char *out, size_t len, float fraction)
     filled = (int)(fraction * HELIO_BAR_WIDTH + 0.5f);
 
     out[0] = '\0';
-    for (i = 0; i < HELIO_BAR_WIDTH && strlen(out) + 4 < len; i++)
-        strcat(out, i < filled ? full : light);
+    for (i = 0; i < filled && strlen(out) + 4 < len; i++)
+        strcat(out, full);
+    return filled;
 }
 
 static void render(const helio_snapshot_t *snap)
 {
     char bar[HELIO_BAR_WIDTH * 4 + 8];
-    int i;
+    char tail[HELIO_BAR_WIDTH * 4 + 8];
+    const char *light = "\xe2\x96\x91";  /* U+2591 light shade */
+    int i, k, filled;
     float peak = 1.0f;
 
     for (i = 0; i < HELIO_NSTRINGS; i++) {
@@ -78,9 +81,12 @@ static void render(const helio_snapshot_t *snap)
     for (i = 0; i < HELIO_NSTRINGS; i++) {
         const helio_string_state_t *st = &snap->strings[i];
 
-        draw_bar(bar, sizeof(bar), st->power_w / (peak * 1.1f));
-        printf("  S%d  %s %6.1f W  base %6.1f W  drop %5.1f%%  %s\n",
-               i, bar, (double)st->power_w, (double)st->baseline_w,
+        filled = draw_bar(bar, sizeof(bar), st->power_w / (peak * 1.1f));
+        tail[0] = '\0';
+        for (k = filled; k < HELIO_BAR_WIDTH; k++)
+            strcat(tail, light);
+        printf("  S%d  \x1b[32m%s\x1b[90m%s\x1b[0m %6.1f W  base %6.1f W  drop %5.1f%%  %s\n",
+               i, bar, tail, (double)st->power_w, (double)st->baseline_w,
                (double)st->drop_pct,
                st->alert ? "\x1b[31mALERT\x1b[0m" : "ok");
     }

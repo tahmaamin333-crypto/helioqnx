@@ -65,13 +65,19 @@ void helio_sim_sample(helio_sim_t *sim, uint64_t now_ns, helio_sample_t *out)
     if (diurnal < 0.0f)
         diurnal = 0.0f;
 
-    /* Clouds: a slow random walk in [0,1], clamped. */
-    sim->cloud += (sim_rand(sim) - 0.5f) * 0.08f;
+    /*
+     * Clouds: a slow random walk. Kept gentle (a few percent of irradiance)
+     * so a passing cloud dims the whole array together without tripping the
+     * per-string alert, which is what a real array does: an EWMA baseline
+     * absorbs weather, and only a string that falls away from its neighbours
+     * is a fault.
+     */
+    sim->cloud += (sim_rand(sim) - 0.5f) * 0.008f;
     if (sim->cloud < 0.0f)
         sim->cloud = 0.0f;
-    if (sim->cloud > 0.85f)
-        sim->cloud = 0.85f;
-    cloud = 1.0f - sim->cloud * 0.55f;
+    if (sim->cloud > 0.30f)
+        sim->cloud = 0.30f;
+    cloud = 1.0f - sim->cloud * 0.30f;
 
     irradiance = 1000.0f * diurnal * cloud;
     ambient = 22.0f + 14.0f * diurnal - 6.0f * sim->cloud;
