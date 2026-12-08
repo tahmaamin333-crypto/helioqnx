@@ -52,7 +52,7 @@ not a robot and not a medical device, and the text says so in one line:
 ## Links
 
 * Code repository: https://github.com/tahmaamin333-crypto/helioqnx (MIT)
-* Demo video: **[to fill - YouTube, public or unlisted]**
+* Demo video: https://youtu.be/kQLWWa04jpw
 
 ## About the project
 
@@ -236,7 +236,7 @@ Not entering this prize.
 
 | field | value |
 | --- | --- |
-| Video URL | **[to fill after the upload]** |
+| Video URL | https://youtu.be/kQLWWa04jpw |
 | Country of residence | Egypt |
 | Submitter | Amin Sayed |
 | "New or existing project" | New, created during the submission period (November - December 2026) |
