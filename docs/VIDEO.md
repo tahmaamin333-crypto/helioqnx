@@ -20,7 +20,8 @@ for the inverter registers a real installation would read over Modbus.
 | 0:14 | `helio_dash` renders the array: per-string power, baseline, drop, totals |
 | 0:41 | a 12 s partial outage is injected on string 3 |
 | 0:41 | the core flags string 3, and pulses the dashboard: red alert banner, string 3 at ~57% below baseline |
-| 0:53 | string 3 recovers, the alert clears, the baseline re-learns |
+| 0:53 | string 3 recovers, the alert clears, the array reads nominal again |
+| 0:56 | `helio_acq` injects its next outage (it repeats every 30 s); the recording ends while that one is still active |
 
 The boot section is jump-cut (the emulated boot takes ~30 s of wall clock); the
 demo section runs at 1x.
@@ -46,4 +47,5 @@ emits, and hands the frames to ffmpeg.
 > over QNX message passing; helio_dash reads snapshots with devctl() and waits
 > for alert pulses instead of polling. At 0:41 a 12-second partial outage is
 > injected on string 3: the core flags it, pulses the dashboard, and the alert
-> clears when the string recovers.
+> clears when the string recovers. A second injected outage starts near the end
+> and is still active when the recording stops.
